@@ -71,7 +71,7 @@
           <h1 class="text-base sm:text-lg font-extrabold tracking-tight text-white leading-none">
             VOLLEY<span class="text-amber-400">SCORE</span>
           </h1>
-          <span class="text-[10px] sm:text-xs font-semibold text-slate-400 uppercase tracking-wider">5-Serve Rotation Rule</span>
+          <span class="text-[10px] sm:text-xs font-semibold text-slate-400 uppercase tracking-wider">25-Pt (Win by 2 · 30 Cap) · 5-Serve Rule</span>
         </div>
       </div>
 
@@ -144,6 +144,40 @@
     <!-- Team Cards rendered dynamically -->
   </main>
 
+  <!-- Set Winner Banner / Overlay -->
+  <div id="set-winner-overlay" style="display: none; position: fixed; inset: 0; z-index: 9999;" class="bg-slate-950/85 backdrop-blur-md items-center justify-center p-4">
+    <div class="bg-slate-900 border-2 border-amber-400 rounded-3xl max-w-md w-full p-6 text-center shadow-2xl">
+      <div class="w-16 h-16 mx-auto mb-3 rounded-full bg-amber-400/20 text-amber-400 flex items-center justify-center shadow-inner">
+        <svg class="w-9 h-9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"></path>
+          <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"></path>
+          <path d="M4 22h16"></path>
+          <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"></path>
+          <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"></path>
+          <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"></path>
+        </svg>
+      </div>
+      <p id="set-winner-subtitle" class="text-xs font-extrabold uppercase tracking-widest text-amber-400 mb-1">Set Complete</p>
+      <h2 id="set-winner-title" class="text-2xl sm:text-3xl font-black text-white mb-2">Home Wins the Set!</h2>
+      <p id="set-winner-scoreline" class="text-lg font-extrabold text-slate-300 mb-6">(25 – 23)</p>
+
+      <div class="flex flex-col gap-2.5">
+        <button
+          onclick="startNextGame()"
+          class="w-full py-4 px-4 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-base transition shadow-lg shadow-amber-400/25 active:scale-95"
+        >
+          Next Game (Reset Scores &amp; Switch Sides)
+        </button>
+        <button
+          onclick="undoLastAction()"
+          class="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs transition active:scale-95"
+        >
+          Undo Last Point
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- Bottom Control Bar -->
   <footer class="w-full max-w-5xl mx-auto px-3 pt-2 pb-4">
     <div class="grid grid-cols-3 gap-2 sm:gap-3">
@@ -192,7 +226,7 @@
   </footer>
 
   <!-- Custom Reset Confirmation Modal (No browser confirm() used) -->
-  <div id="reset-modal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+  <div id="reset-modal" style="display: none; position: fixed; inset: 0; z-index: 9999;" class="bg-slate-950/80 backdrop-blur-sm items-center justify-center p-4">
     <div class="bg-slate-900 border border-slate-700 rounded-3xl max-w-sm w-full p-6 shadow-2xl transform transition-all">
       <div class="flex items-center gap-3 mb-3">
         <div class="w-10 h-10 rounded-full bg-rose-500/20 text-rose-400 flex items-center justify-center shrink-0">
@@ -228,18 +262,21 @@
     /**
      * Application State
      * Tracks Home & Away teams, scores, sets, active serving team,
-     * 1-to-5 serve streak counter, rotation alert flag, side swap, and undo history.
+     * 1-to-5 serve streak counter, rotation alert flag, set winner state, side swap, and undo history.
      */
     const state = {
-      teams: {
-        home: { id: 'home', name: 'Home', score: 0, sets: 0, accent: 'sky' },
-        away: { id: 'away', name: 'Away', score: 0, sets: 0, accent: 'emerald' }
-      },
+      homeName: 'Home',
+      awayName: 'Away',
+      homeScore: 0,
+      awayScore: 0,
+      homeSets: 0,
+      awaySets: 0,
       servingTeam: 'home',   // 'home' | 'away'
       serveCount: 1,         // Caps at MAX_SERVES (5)
-      rotationNeeded: false, // True when serveCount hits 5 or serving team scores while at 5
+      needsRotation: false,  // True when serveCount hits 5 or serving team scores while at 5
       scoredPastFive: false, // True if serving team scored another point while already at 5/5
-      swapped: false,        // false: Home left/top, Away right/bottom
+      setWinner: null,       // null | 'home' | 'away'
+      sidesSwapped: false,   // false: Home left/top, Away right/bottom
       history: []
     };
 
@@ -247,19 +284,51 @@
     const MAX_HISTORY = 50;
 
     /**
+     * Evaluates official volleyball set win conditions:
+     * - First to 25 points with at least a 2-point lead
+     * - Hard cap at 30 points (30-29 wins immediately)
+     */
+    function checkSetWinner() {
+      if ((state.homeScore >= 25 && state.homeScore - state.awayScore >= 2) || state.homeScore >= 30) {
+        state.setWinner = 'home';
+      } else if ((state.awayScore >= 25 && state.awayScore - state.homeScore >= 2) || state.awayScore >= 30) {
+        state.setWinner = 'away';
+      } else {
+        state.setWinner = null;
+      }
+      return state.setWinner;
+    }
+
+    /**
+     * Returns true if the specified team is 1 point away from winning the current set.
+     */
+    function isTeamOnSetPoint(teamId) {
+      if (state.setWinner) return false;
+      const h = state.homeScore;
+      const a = state.awayScore;
+      if (teamId === 'home') {
+        return ((h + 1 >= 25 && (h + 1) - a >= 2) || (h + 1 >= 30));
+      }
+      return ((a + 1 >= 25 && (a + 1) - h >= 2) || (a + 1 >= 30));
+    }
+
+    /**
      * Captures a deep snapshot of the current state for the Undo stack.
      */
     function saveSnapshot() {
       state.history.push({
-        teams: {
-          home: { ...state.teams.home },
-          away: { ...state.teams.away }
-        },
+        homeName: state.homeName,
+        awayName: state.awayName,
+        homeScore: state.homeScore,
+        awayScore: state.awayScore,
+        homeSets: state.homeSets,
+        awaySets: state.awaySets,
         servingTeam: state.servingTeam,
         serveCount: state.serveCount,
-        rotationNeeded: state.rotationNeeded,
+        needsRotation: state.needsRotation,
         scoredPastFive: state.scoredPastFive,
-        swapped: state.swapped
+        setWinner: state.setWinner,
+        sidesSwapped: state.sidesSwapped
       });
       if (state.history.length > MAX_HISTORY) {
         state.history.shift();
@@ -272,57 +341,111 @@
     function undoLastAction() {
       if (state.history.length === 0) return;
       const prev = state.history.pop();
-      state.teams = prev.teams;
+      state.homeName = prev.homeName;
+      state.awayName = prev.awayName;
+      state.homeScore = prev.homeScore;
+      state.awayScore = prev.awayScore;
+      state.homeSets = prev.homeSets;
+      state.awaySets = prev.awaySets;
       state.servingTeam = prev.servingTeam;
       state.serveCount = prev.serveCount;
-      state.rotationNeeded = prev.rotationNeeded;
+      state.needsRotation = prev.needsRotation;
       state.scoredPastFive = prev.scoredPastFive;
-      state.swapped = prev.swapped;
+      state.setWinner = prev.setWinner;
+      state.sidesSwapped = prev.sidesSwapped;
       render();
     }
 
     /**
-     * Handles +1 or -1 point updates.
-     * - If the serving team scores:
-     *   - Increments serveCount up to 5.
-     *   - Once serveCount hits 5 (or if they score again while at 5), caps at 5 and flags rotationNeeded.
-     * - If the receiving team scores (side-out):
-     *   - Switches serve to them, resets serveCount to 1, and clears rotation flags.
+     * Adds 1 point to the specified team and checks set-win & 5-serve rotation rules.
      */
-    function changeScore(teamId, delta) {
-      const team = state.teams[teamId];
-      if (!team) return;
-      if (delta < 0 && team.score === 0) return;
+    function addPoint(teamId) {
+      if (state.setWinner) return;
+      saveSnapshot();
+
+      if (teamId === 'home') {
+        state.homeScore += 1;
+      } else {
+        state.awayScore += 1;
+      }
+
+      if (state.servingTeam === teamId) {
+        if (state.serveCount < MAX_SERVES) {
+          state.serveCount += 1;
+          if (state.serveCount === MAX_SERVES) {
+            state.needsRotation = true;
+            state.scoredPastFive = false;
+          }
+        } else {
+          // Serving team scored while already at 5/5: cap at 5 and escalate rotation alert
+          state.serveCount = MAX_SERVES;
+          state.needsRotation = true;
+          state.scoredPastFive = true;
+        }
+      } else {
+        // Side-out: possession switches to scoring team & serve streak resets to 1
+        state.servingTeam = teamId;
+        state.serveCount = 1;
+        state.needsRotation = false;
+        state.scoredPastFive = false;
+      }
+
+      checkSetWinner();
+      render();
+    }
+
+    /**
+     * Subtracts 1 point from the specified team and re-evaluates set-win status.
+     */
+    function subPoint(teamId) {
+      if (teamId === 'home' && state.homeScore === 0) return;
+      if (teamId === 'away' && state.awayScore === 0) return;
 
       saveSnapshot();
 
-      if (delta > 0) {
-        team.score += 1;
-
-        if (state.servingTeam === teamId) {
-          if (state.serveCount < MAX_SERVES) {
-            state.serveCount += 1;
-            if (state.serveCount === MAX_SERVES) {
-              state.rotationNeeded = true;
-              state.scoredPastFive = false;
-            }
-          } else {
-            // Serving team scored while already at 5/5: keep capped at 5 and escalate rotation warning
-            state.serveCount = MAX_SERVES;
-            state.rotationNeeded = true;
-            state.scoredPastFive = true;
-          }
-        } else {
-          // Side-out! Non-serving team scored: transfer serve & reset serve streak to 1
-          state.servingTeam = teamId;
-          state.serveCount = 1;
-          state.rotationNeeded = false;
-          state.scoredPastFive = false;
-        }
+      if (teamId === 'home') {
+        state.homeScore = Math.max(0, state.homeScore - 1);
       } else {
-        team.score = Math.max(0, team.score - 1);
+        state.awayScore = Math.max(0, state.awayScore - 1);
       }
 
+      checkSetWinner();
+      render();
+    }
+
+    /**
+     * Unified score adjustment helper delegating to addPoint / subPoint.
+     */
+    function changeScore(teamId, delta) {
+      if (delta > 0) {
+        addPoint(teamId);
+      } else {
+        subPoint(teamId);
+      }
+    }
+
+    /**
+     * Completes the current set and prepares the scoreboard for the next game:
+     * - Increments the winning team's Sets Won counter by 1
+     * - Resets both teams' scores to 0
+     * - Switches teams to opposite sides of the screen
+     * - Alternates serving team, resets serve streak to 1/5, and clears rotation alerts
+     */
+    function startNextGame() {
+      saveSnapshot();
+      if (state.setWinner === 'home') {
+        state.homeSets += 1;
+      } else if (state.setWinner === 'away') {
+        state.awaySets += 1;
+      }
+      state.homeScore = 0;
+      state.awayScore = 0;
+      state.sidesSwapped = !state.sidesSwapped;
+      state.servingTeam = state.servingTeam === 'home' ? 'away' : 'home';
+      state.serveCount = 1;
+      state.needsRotation = false;
+      state.scoredPastFive = false;
+      state.setWinner = null;
       render();
     }
 
@@ -332,7 +455,7 @@
     function confirmNewServerRotated() {
       saveSnapshot();
       state.serveCount = 1;
-      state.rotationNeeded = false;
+      state.needsRotation = false;
       state.scoredPastFive = false;
       render();
     }
@@ -341,13 +464,16 @@
      * Adjusts Sets Won (+1 or -1) for a team.
      */
     function changeSets(teamId, delta) {
-      const team = state.teams[teamId];
-      if (!team) return;
-      const nextSets = team.sets + delta;
+      const currentSets = teamId === 'home' ? state.homeSets : state.awaySets;
+      const nextSets = currentSets + delta;
       if (nextSets < 0 || nextSets > 5) return;
 
       saveSnapshot();
-      team.sets = nextSets;
+      if (teamId === 'home') {
+        state.homeSets = nextSets;
+      } else {
+        state.awaySets = nextSets;
+      }
       render();
     }
 
@@ -358,7 +484,7 @@
       saveSnapshot();
       state.servingTeam = state.servingTeam === 'home' ? 'away' : 'home';
       state.serveCount = 1;
-      state.rotationNeeded = false;
+      state.needsRotation = false;
       state.scoredPastFive = false;
       render();
     }
@@ -368,7 +494,7 @@
      */
     function swapSides() {
       saveSnapshot();
-      state.swapped = !state.swapped;
+      state.sidesSwapped = !state.sidesSwapped;
       render();
     }
 
@@ -377,22 +503,27 @@
      */
     function updateTeamName(teamId, newName) {
       const trimmed = newName.trim();
-      state.teams[teamId].name = trimmed.length > 0 ? newName : (teamId === 'home' ? 'Home' : 'Away');
-      document.getElementById('serving-team-label').textContent = state.teams[state.servingTeam].name;
+      if (teamId === 'home') {
+        state.homeName = trimmed.length > 0 ? newName : 'Home';
+      } else {
+        state.awayName = trimmed.length > 0 ? newName : 'Away';
+      }
+      document.getElementById('serving-team-label').textContent =
+        state.servingTeam === 'home' ? state.homeName : state.awayName;
     }
 
     /**
      * Opens the custom Reset Match confirmation modal.
      */
     function openResetModal() {
-      document.getElementById('reset-modal').classList.remove('hidden');
+      document.getElementById('reset-modal').style.display = 'flex';
     }
 
     /**
      * Closes the custom Reset Match confirmation modal.
      */
     function closeResetModal() {
-      document.getElementById('reset-modal').classList.add('hidden');
+      document.getElementById('reset-modal').style.display = 'none';
     }
 
     /**
@@ -400,14 +531,15 @@
      */
     function confirmResetMatch() {
       saveSnapshot();
-      state.teams.home.score = 0;
-      state.teams.home.sets = 0;
-      state.teams.away.score = 0;
-      state.teams.away.sets = 0;
+      state.homeScore = 0;
+      state.homeSets = 0;
+      state.awayScore = 0;
+      state.awaySets = 0;
       state.servingTeam = 'home';
       state.serveCount = 1;
-      state.rotationNeeded = false;
+      state.needsRotation = false;
       state.scoredPastFive = false;
+      state.setWinner = null;
       closeResetModal();
       render();
     }
@@ -429,18 +561,24 @@
      */
     function createTeamCardHTML(team) {
       const isServing = state.servingTeam === team.id;
-      const isRotationDue = isServing && (state.rotationNeeded || state.serveCount >= MAX_SERVES);
+      const isRotationDue = isServing && (state.needsRotation || state.serveCount >= MAX_SERVES);
+      const isSetPoint = isTeamOnSetPoint(team.id);
+      const isWinner = state.setWinner === team.id;
 
-      const cardBorderClass = isServing
-        ? (isRotationDue
-            ? 'border-rose-500 ring-2 ring-rose-500/45 bg-slate-900/95'
-            : 'border-amber-400 ring-2 ring-amber-400/30 animate-pulse-glow bg-slate-900/95')
-        : 'border-slate-800 bg-slate-900/75 opacity-95';
+      const cardBorderClass = isWinner
+        ? 'border-amber-400 ring-4 ring-amber-400/50 bg-slate-900'
+        : isServing
+          ? (isRotationDue
+              ? 'border-rose-500 ring-2 ring-rose-500/45 bg-slate-900/95'
+              : 'border-amber-400 ring-2 ring-amber-400/30 animate-pulse-glow bg-slate-900/95')
+          : 'border-slate-800 bg-slate-900/75 opacity-95';
 
       const isSky = team.accent === 'sky';
-      const plusBtnClass = isSky
-        ? 'bg-sky-400 hover:bg-sky-300 active:bg-sky-500 text-slate-950 shadow-lg shadow-sky-400/20'
-        : 'bg-emerald-400 hover:bg-emerald-300 active:bg-emerald-500 text-slate-950 shadow-lg shadow-emerald-400/20';
+      const plusBtnClass = state.setWinner
+        ? 'bg-slate-800 text-slate-500 opacity-50 cursor-not-allowed'
+        : isSky
+          ? 'bg-sky-400 hover:bg-sky-300 active:bg-sky-500 text-slate-950 shadow-lg shadow-sky-400/20'
+          : 'bg-emerald-400 hover:bg-emerald-300 active:bg-emerald-500 text-slate-950 shadow-lg shadow-emerald-400/20';
 
       const pillAccentClass = isSky
         ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
@@ -451,7 +589,7 @@
           aria-label="${escapeHTML(team.name)} Score Panel"
           class="rounded-3xl border-2 ${cardBorderClass} p-3.5 sm:p-5 flex flex-col justify-between transition-all duration-200 relative overflow-hidden"
         >
-          <!-- Top Row: Editable Team Name & Serving Badge -->
+          <!-- Top Row: Editable Team Name, Set Point & Serving Badge -->
           <div class="flex items-center justify-between gap-2 mb-2">
             <div class="flex items-center gap-2 flex-1 min-w-0">
               ${isServing ? `
@@ -475,20 +613,31 @@
               />
             </div>
 
-            <!-- Serving Status Pill -->
-            ${isServing ? `
-              <span class="shrink-0 text-[11px] sm:text-xs font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full ${isRotationDue ? 'bg-rose-500/25 text-rose-200 border border-rose-500/60' : 'bg-amber-400/20 text-amber-300 border border-amber-400/50'}">
-                ${isRotationDue ? 'Rotate Server (5/5)' : `Serving (${state.serveCount}/5)`}
-              </span>
-            ` : `
-              <span class="shrink-0 text-[11px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full border ${pillAccentClass}">
-                Receiving
-              </span>
-            `}
+            <div class="flex items-center gap-1.5 shrink-0">
+              ${isSetPoint ? `
+                <span class="text-[10px] sm:text-xs font-black uppercase tracking-wider px-2.5 py-1 rounded-full bg-rose-500 text-white animate-pulse shadow">
+                  Set Point
+                </span>
+              ` : ''}
+
+              ${isWinner ? `
+                <span class="text-[11px] sm:text-xs font-black uppercase tracking-wider px-2.5 py-1 rounded-full bg-amber-400 text-slate-950 shadow">
+                  Set Winner
+                </span>
+              ` : isServing ? `
+                <span class="text-[11px] sm:text-xs font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full ${isRotationDue ? 'bg-rose-500/25 text-rose-200 border border-rose-500/60' : 'bg-amber-400/20 text-amber-300 border border-amber-400/50'}">
+                  ${isRotationDue ? 'Rotate (5/5)' : `Serving (${state.serveCount}/5)`}
+                </span>
+              ` : `
+                <span class="text-[11px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full border ${pillAccentClass}">
+                  Receiving
+                </span>
+              `}
+            </div>
           </div>
 
           <!-- Inline One-Tap Rotation Prompt inside Serving Card when at 5/5 -->
-          ${isRotationDue ? `
+          ${isRotationDue && !state.setWinner ? `
             <button
               onclick="confirmNewServerRotated()"
               class="mb-2 w-full bg-rose-500/20 hover:bg-rose-500/30 active:scale-95 border border-rose-400/60 text-rose-200 rounded-xl px-3 py-2 text-xs font-extrabold flex items-center justify-center gap-1.5 transition"
@@ -508,7 +657,7 @@
               role="button"
               tabindex="0"
               aria-label="Add 1 point to ${escapeHTML(team.name)}"
-              class="cursor-pointer font-black text-7xl sm:text-8xl md:text-9xl tracking-tighter leading-none tabular-nums ${isServing ? 'text-white' : 'text-slate-200'} hover:scale-[1.02] active:scale-95 transition-transform py-1"
+              class="${state.setWinner ? 'cursor-default' : 'cursor-pointer hover:scale-[1.02] active:scale-95'} font-black text-7xl sm:text-8xl md:text-9xl tracking-tighter leading-none tabular-nums ${isServing ? 'text-white' : 'text-slate-200'} transition-transform py-1"
             >
               ${team.score}
             </div>
@@ -525,6 +674,7 @@
             </button>
             <button
               onclick="changeScore('${team.id}', 1)"
+              ${state.setWinner ? 'disabled' : ''}
               aria-label="Add 1 point to ${escapeHTML(team.name)}"
               class="col-span-3 ${plusBtnClass} active:scale-95 font-black text-2xl sm:text-3xl py-3.5 sm:py-4 rounded-2xl transition flex items-center justify-center gap-1"
             >
@@ -564,8 +714,23 @@
      * Renders the entire UI from the current state.
      */
     function render() {
-      const servingTeamObj = state.teams[state.servingTeam];
-      const isRotationDue = state.rotationNeeded || state.serveCount >= MAX_SERVES;
+      const homeTeam = {
+        id: 'home',
+        name: state.homeName,
+        score: state.homeScore,
+        sets: state.homeSets,
+        accent: 'sky'
+      };
+      const awayTeam = {
+        id: 'away',
+        name: state.awayName,
+        score: state.awayScore,
+        sets: state.awaySets,
+        accent: 'emerald'
+      };
+
+      const servingTeamObj = state.servingTeam === 'home' ? homeTeam : awayTeam;
+      const isRotationDue = state.needsRotation || state.serveCount >= MAX_SERVES;
 
       // 1. Update Top Serve Tracker Bar
       document.getElementById('serving-team-label').textContent = servingTeamObj.name;
@@ -595,28 +760,43 @@
 
       // 2. Update Prominent Rotation / New Server Alert Banner
       const alertBanner = document.getElementById('rotation-alert-banner');
-      if (isRotationDue) {
+      if (isRotationDue && !state.setWinner) {
         alertBanner.classList.remove('hidden');
         document.getElementById('rotation-alert-title').textContent = state.scoredPastFive
-          ? `New Server Needed! (${servingTeamObj.name} Scored at 5/5)`
-          : `Rotate / New Server Needed! (${servingTeamObj.name} Hit 5 Serves)`;
+          ? `5-Serve Limit Reached! Rotate / New Server Needed`
+          : `5-Serve Limit Reached! Rotate / New Server Needed`;
         document.getElementById('rotation-alert-desc').textContent = state.scoredPastFive
-          ? `${servingTeamObj.name} exceeded 5 serves—rotate players now and reset the serve counter to 1.`
-          : `5-serve streak capped at 5/5. Rotate ${servingTeamObj.name} and tap below for the next server.`;
+          ? `${servingTeamObj.name} scored at 5/5—rotate players now and reset the serve counter to 1.`
+          : `${servingTeamObj.name} reached 5 consecutive serves. Rotate players and tap below for the new server.`;
       } else {
         alertBanner.classList.add('hidden');
       }
 
       // 3. Render Team Score Cards in proper side order
-      const orderedTeams = state.swapped
-        ? [state.teams.away, state.teams.home]
-        : [state.teams.home, state.teams.away];
+      const orderedTeams = state.sidesSwapped
+        ? [awayTeam, homeTeam]
+        : [homeTeam, awayTeam];
 
       document.getElementById('boards-container').innerHTML = orderedTeams
         .map(createTeamCardHTML)
         .join('');
 
-      // 4. Update Undo button state
+      // 4. Explicitly control Set Winner Overlay visibility via inline display style
+      const winnerOverlay = document.getElementById('set-winner-overlay');
+      if (state.setWinner) {
+        const winTeam = state.setWinner === 'home' ? homeTeam : awayTeam;
+        const loseTeam = state.setWinner === 'home' ? awayTeam : homeTeam;
+        const completedSetNumber = state.homeSets + state.awaySets + 1;
+
+        document.getElementById('set-winner-subtitle').textContent = `Set ${completedSetNumber} Complete`;
+        document.getElementById('set-winner-title').textContent = `${winTeam.name} Wins the Set!`;
+        document.getElementById('set-winner-scoreline').textContent = `(${winTeam.score} – ${loseTeam.score})`;
+        winnerOverlay.style.display = 'flex';
+      } else {
+        winnerOverlay.style.display = 'none';
+      }
+
+      // 5. Update Undo button state
       document.getElementById('undo-btn').disabled = state.history.length === 0;
     }
 
