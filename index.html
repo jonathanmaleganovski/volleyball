@@ -109,11 +109,11 @@
       </div>
     </div>
 
-    <!-- Prominent Rotation / New Server Alert Banner (Shown at 5/5 or when scoring while at 5/5) -->
-    <div id="rotation-alert-banner" class="hidden w-full bg-rose-600 border-2 border-rose-300 text-white rounded-2xl px-4 py-3 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-xl animate-alert-pulse">
-      <div class="flex items-center gap-2.5 text-center sm:text-left">
-        <div class="w-9 h-9 rounded-full bg-white/20 flex items-center justify-center shrink-0">
-          <svg class="w-5 h-5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Auto-Rotation Notification Banner (Shown briefly when a team scores on their 5th serve and auto-rotates to 1/5) -->
+    <div id="rotation-alert-banner" class="hidden w-full bg-emerald-600/95 border border-emerald-300 text-white rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3 shadow-lg transition-all">
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center shrink-0">
+          <svg class="w-4 h-4 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
             <path d="M3 3v5h5"></path>
             <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path>
@@ -122,19 +122,20 @@
         </div>
         <div>
           <p id="rotation-alert-title" class="text-xs sm:text-sm font-black uppercase tracking-wider">
-            Rotate / New Server Needed!
+            5 Serves Completed! Team Rotated — New Server (1/5)
           </p>
-          <p id="rotation-alert-desc" class="text-xs text-rose-100 font-semibold">
-            5-serve limit reached! Rotate serving team and tap below for the new server.
+          <p id="rotation-alert-desc" class="text-xs text-emerald-100 font-semibold">
+            Serve counter automatically reset to 1 for the next server.
           </p>
         </div>
       </div>
 
       <button
-        onclick="confirmNewServerRotated()"
-        class="w-full sm:w-auto shrink-0 bg-white hover:bg-amber-100 active:scale-95 text-rose-700 font-black text-xs sm:text-sm px-4 py-2.5 rounded-xl shadow-md transition"
+        onclick="dismissAutoRotationNotice()"
+        aria-label="Dismiss rotation notice"
+        class="shrink-0 bg-white/15 hover:bg-white/25 active:scale-95 text-white font-bold text-xs px-3 py-1.5 rounded-xl transition"
       >
-        Rotated / New Server (Reset to 1)
+        Dismiss
       </button>
     </div>
   </header>
@@ -262,7 +263,8 @@
     /**
      * Application State
      * Tracks Home & Away teams, scores, sets, active serving team,
-     * 1-to-5 serve streak counter, rotation alert flag, set winner state, side swap, and undo history.
+     * 1-to-5 serve streak counter (auto-resetting to 1 when scoring on the 5th serve),
+     * set winner state, side swap, and undo history.
      */
     const state = {
       homeName: 'Home',
@@ -272,9 +274,8 @@
       homeSets: 0,
       awaySets: 0,
       servingTeam: 'home',   // 'home' | 'away'
-      serveCount: 1,         // Caps at MAX_SERVES (5)
-      needsRotation: false,  // True when serveCount hits 5 or serving team scores while at 5
-      scoredPastFive: false, // True if serving team scored another point while already at 5/5
+      serveCount: 1,         // 1 to 5; resets to 1 when scoring on the 5th serve
+      justAutoRotated: false,// True immediately after scoring on serve #5 and resetting to 1
       setWinner: null,       // null | 'home' | 'away'
       sidesSwapped: false,   // false: Home left/top, Away right/bottom
       history: []
@@ -282,6 +283,39 @@
 
     const MAX_SERVES = 5;
     const MAX_HISTORY = 50;
+    let rotationNoticeTimeout = null;
+
+    /**
+     * Clears the temporary auto-rotation notification banner.
+     */
+    function dismissAutoRotationNotice() {
+      if (rotationNoticeTimeout) {
+        clearTimeout(rotationNoticeTimeout);
+        rotationNoticeTimeout = null;
+      }
+      state.justAutoRotated = false;
+      const banner = document.getElementById('rotation-alert-banner');
+      if (banner) {
+        banner.classList.add('hidden');
+      }
+    }
+
+    /**
+     * Schedules automatic dismissal of the auto-rotation banner after 4.5 seconds.
+     */
+    function scheduleRotationNoticeDismiss() {
+      if (rotationNoticeTimeout) {
+        clearTimeout(rotationNoticeTimeout);
+      }
+      rotationNoticeTimeout = setTimeout(() => {
+        state.justAutoRotated = false;
+        const banner = document.getElementById('rotation-alert-banner');
+        if (banner) {
+          banner.classList.add('hidden');
+        }
+        rotationNoticeTimeout = null;
+      }, 4500);
+    }
 
     /**
      * Evaluates official volleyball set win conditions:
@@ -325,8 +359,7 @@
         awaySets: state.awaySets,
         servingTeam: state.servingTeam,
         serveCount: state.serveCount,
-        needsRotation: state.needsRotation,
-        scoredPastFive: state.scoredPastFive,
+        justAutoRotated: state.justAutoRotated,
         setWinner: state.setWinner,
         sidesSwapped: state.sidesSwapped
       });
@@ -340,6 +373,10 @@
      */
     function undoLastAction() {
       if (state.history.length === 0) return;
+      if (rotationNoticeTimeout) {
+        clearTimeout(rotationNoticeTimeout);
+        rotationNoticeTimeout = null;
+      }
       const prev = state.history.pop();
       state.homeName = prev.homeName;
       state.awayName = prev.awayName;
@@ -349,15 +386,18 @@
       state.awaySets = prev.awaySets;
       state.servingTeam = prev.servingTeam;
       state.serveCount = prev.serveCount;
-      state.needsRotation = prev.needsRotation;
-      state.scoredPastFive = prev.scoredPastFive;
+      state.justAutoRotated = prev.justAutoRotated;
       state.setWinner = prev.setWinner;
       state.sidesSwapped = prev.sidesSwapped;
       render();
     }
 
     /**
-     * Adds 1 point to the specified team and checks set-win & 5-serve rotation rules.
+     * Adds 1 point to the specified team and applies the 5-serve auto-rotation rule:
+     * - If serving team scores while serveCount < 5: increment serveCount (1->2->3->4->5).
+     * - If serving team scores while serveCount === 5: automatically reset serveCount to 1
+     *   because they completed 5 serves and rotated to a new server.
+     * - If receiving team scores (side-out): switch serve to them and start at serveCount = 1.
      */
     function addPoint(teamId) {
       if (state.setWinner) return;
@@ -372,26 +412,25 @@
       if (state.servingTeam === teamId) {
         if (state.serveCount < MAX_SERVES) {
           state.serveCount += 1;
-          if (state.serveCount === MAX_SERVES) {
-            state.needsRotation = true;
-            state.scoredPastFive = false;
-          }
+          state.justAutoRotated = false;
         } else {
-          // Serving team scored while already at 5/5: cap at 5 and escalate rotation alert
-          state.serveCount = MAX_SERVES;
-          state.needsRotation = true;
-          state.scoredPastFive = true;
+          // Won the point on the 5th serve -> team rotates and new server begins at 1/5
+          state.serveCount = 1;
+          state.justAutoRotated = true;
         }
       } else {
         // Side-out: possession switches to scoring team & serve streak resets to 1
         state.servingTeam = teamId;
         state.serveCount = 1;
-        state.needsRotation = false;
-        state.scoredPastFive = false;
+        state.justAutoRotated = false;
       }
 
       checkSetWinner();
       render();
+
+      if (state.justAutoRotated && !state.setWinner) {
+        scheduleRotationNoticeDismiss();
+      }
     }
 
     /**
@@ -402,6 +441,7 @@
       if (teamId === 'away' && state.awayScore === 0) return;
 
       saveSnapshot();
+      state.justAutoRotated = false;
 
       if (teamId === 'home') {
         state.homeScore = Math.max(0, state.homeScore - 1);
@@ -429,7 +469,7 @@
      * - Increments the winning team's Sets Won counter by 1
      * - Resets both teams' scores to 0
      * - Switches teams to opposite sides of the screen
-     * - Alternates serving team, resets serve streak to 1/5, and clears rotation alerts
+     * - Alternates serving team, resets serve streak to 1/5, and clears notices
      */
     function startNextGame() {
       saveSnapshot();
@@ -443,20 +483,18 @@
       state.sidesSwapped = !state.sidesSwapped;
       state.servingTeam = state.servingTeam === 'home' ? 'away' : 'home';
       state.serveCount = 1;
-      state.needsRotation = false;
-      state.scoredPastFive = false;
+      state.justAutoRotated = false;
       state.setWinner = null;
       render();
     }
 
     /**
-     * Resets the serve counter to 1/5 for the current serving team after they rotate in a new server.
+     * Manually resets the serve counter to 1/5 for the current serving team.
      */
     function confirmNewServerRotated() {
       saveSnapshot();
       state.serveCount = 1;
-      state.needsRotation = false;
-      state.scoredPastFive = false;
+      state.justAutoRotated = false;
       render();
     }
 
@@ -484,8 +522,7 @@
       saveSnapshot();
       state.servingTeam = state.servingTeam === 'home' ? 'away' : 'home';
       state.serveCount = 1;
-      state.needsRotation = false;
-      state.scoredPastFive = false;
+      state.justAutoRotated = false;
       render();
     }
 
@@ -537,8 +574,7 @@
       state.awaySets = 0;
       state.servingTeam = 'home';
       state.serveCount = 1;
-      state.needsRotation = false;
-      state.scoredPastFive = false;
+      state.justAutoRotated = false;
       state.setWinner = null;
       closeResetModal();
       render();
@@ -561,16 +597,14 @@
      */
     function createTeamCardHTML(team) {
       const isServing = state.servingTeam === team.id;
-      const isRotationDue = isServing && (state.needsRotation || state.serveCount >= MAX_SERVES);
+      const isFifthServe = isServing && state.serveCount === MAX_SERVES;
       const isSetPoint = isTeamOnSetPoint(team.id);
       const isWinner = state.setWinner === team.id;
 
       const cardBorderClass = isWinner
         ? 'border-amber-400 ring-4 ring-amber-400/50 bg-slate-900'
         : isServing
-          ? (isRotationDue
-              ? 'border-rose-500 ring-2 ring-rose-500/45 bg-slate-900/95'
-              : 'border-amber-400 ring-2 ring-amber-400/30 animate-pulse-glow bg-slate-900/95')
+          ? 'border-amber-400 ring-2 ring-amber-400/30 animate-pulse-glow bg-slate-900/95'
           : 'border-slate-800 bg-slate-900/75 opacity-95';
 
       const isSky = team.accent === 'sky';
@@ -593,7 +627,7 @@
           <div class="flex items-center justify-between gap-2 mb-2">
             <div class="flex items-center gap-2 flex-1 min-w-0">
               ${isServing ? `
-                <span class="shrink-0 flex items-center justify-center w-7 h-7 rounded-full ${isRotationDue ? 'bg-rose-500 text-white' : 'bg-amber-400 text-slate-950'} shadow" title="Currently Serving">
+                <span class="shrink-0 flex items-center justify-center w-7 h-7 rounded-full bg-amber-400 text-slate-950 shadow" title="Currently Serving">
                   <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
                     <circle cx="12" cy="12" r="10"></circle>
                     <path d="M12 2a14.5 14.5 0 0 0 0 20"></path>
@@ -625,8 +659,8 @@
                   Set Winner
                 </span>
               ` : isServing ? `
-                <span class="text-[11px] sm:text-xs font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full ${isRotationDue ? 'bg-rose-500/25 text-rose-200 border border-rose-500/60' : 'bg-amber-400/20 text-amber-300 border border-amber-400/50'}">
-                  ${isRotationDue ? 'Rotate (5/5)' : `Serving (${state.serveCount}/5)`}
+                <span class="text-[11px] sm:text-xs font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full ${isFifthServe ? 'bg-amber-400 text-slate-950 shadow' : 'bg-amber-400/20 text-amber-300 border border-amber-400/50'}">
+                  Serving (${state.serveCount}/5)
                 </span>
               ` : `
                 <span class="text-[11px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full border ${pillAccentClass}">
@@ -636,22 +670,23 @@
             </div>
           </div>
 
-          <!-- Inline One-Tap Rotation Prompt inside Serving Card when at 5/5 -->
-          ${isRotationDue && !state.setWinner ? `
+          <!-- Optional Manual Reset Button for Serving Team -->
+          ${isServing && state.serveCount > 1 && !state.setWinner ? `
             <button
               onclick="confirmNewServerRotated()"
-              class="mb-2 w-full bg-rose-500/20 hover:bg-rose-500/30 active:scale-95 border border-rose-400/60 text-rose-200 rounded-xl px-3 py-2 text-xs font-extrabold flex items-center justify-center gap-1.5 transition"
+              class="mb-2 w-full bg-slate-800/80 hover:bg-slate-800 active:scale-95 border border-slate-700 text-slate-300 hover:text-amber-300 rounded-xl px-3 py-1.5 text-[11px] font-bold flex items-center justify-center gap-1.5 transition"
+              title="Manually reset serve counter to 1/5 if team rotated early"
             >
-              <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
                 <path d="M3 3v5h5"></path>
               </svg>
-              <span>New Server / Rotated → Reset Serve to 1</span>
+              <span>Rotated / New Server → Reset to 1/5</span>
             </button>
           ` : ''}
 
           <!-- Center Row: Giant Tappable Score Display -->
-          <div class="my-1 sm:my-3 flex flex-col items-center justify-center flex-1">
+          <div class="my-1 sm:my-3 flex flex-col items-center justify-center flex-1 relative">
             <div
               onclick="changeScore('${team.id}', 1)"
               role="button"
@@ -661,6 +696,17 @@
             >
               ${team.score}
             </div>
+
+            ${isFifthServe && !state.setWinner ? `
+              <div
+                onclick="changeScore('${team.id}', 1)"
+                role="status"
+                aria-live="polite"
+                class="mt-1 sm:mt-2 cursor-pointer inline-flex items-center justify-center gap-1.5 px-4 py-1.5 rounded-full bg-red-600 border-2 border-red-200 text-white font-black text-xs sm:text-sm uppercase tracking-wider shadow-xl shadow-red-600/60 animate-alert-pulse select-none"
+              >
+                <span>⚠️ 5TH &amp; FINAL SERVE</span>
+              </div>
+            ` : ''}
           </div>
 
           <!-- Score Action Buttons (+1 Large Primary, -1 Secondary) -->
@@ -730,15 +776,15 @@
       };
 
       const servingTeamObj = state.servingTeam === 'home' ? homeTeam : awayTeam;
-      const isRotationDue = state.needsRotation || state.serveCount >= MAX_SERVES;
+      const isFifthServe = state.serveCount === MAX_SERVES;
 
       // 1. Update Top Serve Tracker Bar
       document.getElementById('serving-team-label').textContent = servingTeamObj.name;
 
       const countBadge = document.getElementById('serve-count-text');
       countBadge.textContent = `Serve: ${state.serveCount}/${MAX_SERVES}`;
-      if (isRotationDue) {
-        countBadge.className = 'text-xs sm:text-sm font-extrabold px-2.5 py-1 rounded-lg bg-rose-600 text-white border border-rose-300 shadow';
+      if (isFifthServe) {
+        countBadge.className = 'text-xs sm:text-sm font-extrabold px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 border border-amber-200 shadow';
       } else {
         countBadge.className = 'text-xs sm:text-sm font-extrabold px-2.5 py-1 rounded-lg bg-slate-800 text-amber-300 border border-slate-700';
       }
@@ -750,24 +796,22 @@
         const active = i <= state.serveCount;
         let dotClass = 'bg-slate-700 border-slate-600';
         if (active) {
-          dotClass = isRotationDue
-            ? 'bg-rose-500 border-rose-200 shadow-sm shadow-rose-500/70 scale-110'
+          dotClass = isFifthServe
+            ? 'bg-amber-300 border-white shadow-sm shadow-amber-300/80 scale-110'
             : 'bg-amber-400 border-amber-200 shadow-sm shadow-amber-400/50';
         }
         dotsHTML += `<span class="w-3 h-3 sm:w-3.5 sm:h-3.5 rounded-full border ${dotClass} transition-all duration-200"></span>`;
       }
       dotsContainer.innerHTML = dotsHTML;
 
-      // 2. Update Prominent Rotation / New Server Alert Banner
+      // 2. Update Non-Blocking Auto-Rotation Banner
       const alertBanner = document.getElementById('rotation-alert-banner');
-      if (isRotationDue && !state.setWinner) {
+      if (state.justAutoRotated && !state.setWinner) {
         alertBanner.classList.remove('hidden');
-        document.getElementById('rotation-alert-title').textContent = state.scoredPastFive
-          ? `5-Serve Limit Reached! Rotate / New Server Needed`
-          : `5-Serve Limit Reached! Rotate / New Server Needed`;
-        document.getElementById('rotation-alert-desc').textContent = state.scoredPastFive
-          ? `${servingTeamObj.name} scored at 5/5—rotate players now and reset the serve counter to 1.`
-          : `${servingTeamObj.name} reached 5 consecutive serves. Rotate players and tap below for the new server.`;
+        document.getElementById('rotation-alert-title').textContent =
+          `5 Serves Completed! Team Rotated — New Server (1/5)`;
+        document.getElementById('rotation-alert-desc').textContent =
+          `${servingTeamObj.name} scored on their 5th serve; serve count automatically reset to 1.`;
       } else {
         alertBanner.classList.add('hidden');
       }
